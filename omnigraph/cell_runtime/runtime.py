@@ -18,6 +18,7 @@ import omni.usd
 from pxr import Sdf, Usd
 
 from .amr import Amr
+from .feedback import Feedback
 from .graph_io import GraphIO
 from .robots import FakeRobot
 
@@ -56,6 +57,7 @@ class Runtime:
             else:
                 robot = FakeRobot(name, spec["durations"])
             self.robots[spec["cmd_node"]] = (robot, spec["state_node"])
+        self.feedback = Feedback(graph, self.stage, config, self.robots)   # joint_states·feedback 발행
         self.inbox = []
         self.outq = {}
         self.cost = self.cost_sim = 0.
@@ -108,6 +110,7 @@ class Runtime:
             self.io.set(state_node, "inputs:data", "")
         for robot in self.real:
             robot.plant = None
+        self.feedback.reset()
 
     def ensure_plant(self):
         if self.plant is not None or not self.plant_cfg:
@@ -170,15 +173,17 @@ class Runtime:
                 self.plant.step(dt)
             for robot, state_node in self.robots.values():
                 self.queue(state_node, robot.update(dt))
+        joints = set() if self.prime_left else self.feedback.step(dt, self.plant, self.queue)
 
-        fire = set(self.amr.dirty)
+        fire = set(self.amr.dirty) | joints
         self.amr.dirty.clear()
         if self.prime_left and 0. < dt <= .1:
             # generic ROS2Publisher는 처음 두 번 실행될 때 발행하지 않는다(Isaac 5.1에서 execOut 횟수로 확인:
             # 1·2회차 발행 0, 3회차부터 발행). 바뀔 때만 실행하면 노드마다 첫 두 메시지가 사라지므로,
             # 시작할 때 모든 발행 노드를 빈 값으로 두 번 실행해 둔다(그동안은 아무것도 나가지 않는다).
             self.prime_left -= 1
-            fire |= set(self.config["tx_nodes"])
+            # joint_states는 generic 노드가 아니고 설비 전에는 대상 로봇이 없어 빼고 실행한다
+            fire |= set(self.config["tx_nodes"]) - set(self.feedback.joint_nodes)
         for node, pending in self.outq.items():
             if pending and self.io.set(node, "inputs:data", pending.popleft()):
                 fire.add(node)

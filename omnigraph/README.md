@@ -112,6 +112,8 @@ CN7_AUTO_RELEASE=none ./omnigraph/run.sh --build     # 헤드리스, 외부 허�
 | `/amr/state` | std_msgs/String | `picked`, `docked*`, `undocked`, `placed`, `charging`(충전 칸 주차, 공정 끝), `fault` (바뀔 때 1번) |
 | `/amr/dock_pose` | geometry_msgs/PoseStamped | 도킹 확인 위치 |
 | `/mount_robot/<side>/state`, `/fasten_robot/<side>/state` | std_msgs/String | `<wheel>:<step>:done\|fail:<r>\|busy` |
+| `/mount_robot/<side>/joint_states`, `/fasten_robot/<side>/joint_states` | sensor_msgs/JointState | 팔 관절각·속도·힘 (기본 50 Hz `CN7_JOINT_HZ`, 0이면 끔). 설비가 만들어진 뒤부터 |
+| `/mount_robot/<side>/feedback`, `/fasten_robot/<side>/feedback`, `/rail/<side>/feedback` | std_msgs/String | 진행 JSON (`t`, `job`, `busy`, `held`; 체결 `ctrl` 상태·측정값·`elapsed`; 레일 `pos`·`x`·`moving`). 기본 10 Hz `CN7_FEEDBACK_HZ` (`cell_runtime/feedback.py`) |
 
 받는 토픽: `/cmd_vel`, `/amr/lift_cmd`(받아 두기만 함), `/wheel_cell/events`, `/wheel_cell/amr_release`, `/mount_robot/<side>/cmd`, `/fasten_robot/<side>/cmd` (`<wheel>:<step>`).
 
@@ -131,6 +133,8 @@ source /opt/ros/jazzy/setup.bash
 export ROS_DOMAIN_ID=102
 ros2 topic echo /amr/state --qos-durability transient_local
 ros2 topic echo /fasten_robot/left/state
+ros2 topic hz /mount_robot/left/joint_states      # 약 50 Hz (Play 뒤 설비가 준비되면)
+ros2 topic echo /fasten_robot/left/feedback
 ros2 topic pub --once /mount_robot/left/cmd std_msgs/msg/String "data: FL:pick"   # 2초 뒤 FL:pick:done
 ```
 

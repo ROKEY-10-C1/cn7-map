@@ -81,6 +81,14 @@ DOCK_PLATE_LEN = 4.95                           # wheel_cell/build.py DockPlate 
 FAKE_ROBOT_S = {"default": float(os.environ.get("CN7_FAKE_ROBOT_S", "2.0"))}   # 가짜 로봇 단계별 시간(s)
 # 실제 로봇 칸(MountSide·FastenController). CN7_FAKE_ROBOTS=1이면 모두 가짜 로봇(경로·토픽만 시험)
 REAL_ROBOTS = () if os.environ.get("CN7_FAKE_ROBOTS") == "1" else tuple(ROBOTS)
+# 연속 신호 발행(cell_runtime/feedback.py): 장착·체결 팔 4대 joint_states, 6칸 feedback(JSON). 0이면 끈다
+ARM_SLOTS = tuple(name for name in ROBOTS if not name.startswith("rail"))
+JOINT_HZ = float(os.environ.get("CN7_JOINT_HZ", "50"))
+FEEDBACK_HZ = float(os.environ.get("CN7_FEEDBACK_HZ", "10"))
+
+
+def feedback_topic(state_topic):
+    return state_topic.rsplit("/", 1)[0] + "/feedback"         # mount_robot/left/state → …/feedback
 PLANT_SEED = int(os.environ.get("CN7_SEED", "1"))
 # 체결 장면: 소형 5축 헤드(TCP 144 mm, jsy0605 2026-11-29 기본값). wheel_fasten.usda 위의 덧씌우기 레이어다.
 FASTEN_SCENE = os.path.join(REPO, "wheel_fasten_sim", "wheel_fasten_compact.usda")
@@ -162,8 +170,11 @@ def write_config(tx_nodes):
         "route": ROUTE,
         "robots": {name: {"cmd_node": "Cmd_" + name, "state_node": "State_" + name,
                           "cmd_topic": cmd, "state_topic": state, "durations": FAKE_ROBOT_S,
-                          "real": name in REAL_ROBOTS}
+                          "real": name in REAL_ROBOTS,
+                          "fb_node": "Fb_" + name if FEEDBACK_HZ > 0 else None,
+                          "joint_node": "JS_" + name if JOINT_HZ > 0 and name in ARM_SLOTS else None}
                    for name, (cmd, state) in ROBOTS.items()},
+        "feedback": {"hz": FEEDBACK_HZ, "joint_hz": JOINT_HZ},
         "tx_nodes": list(tx_nodes),
         "plant": {"seed": PLANT_SEED, "buffer_car": CARS[0],
                   "out_dir": os.environ.get("CN7_OUT_DIR") or os.path.join(REPO, "omnigraph", "output"),
@@ -526,7 +537,9 @@ def graph():
     subscribers = ["CmdVel", *[name for name, _, _ in string_subs]]
     # 바뀔 때만 발행하는 String 노드
     string_pubs = [("StationPub", "amr/work_station"), ("StatePub", "amr/state"),
-                   *[("State_" + name, state) for name, (_, state) in ROBOTS.items()]]
+                   *[("State_" + name, state) for name, (_, state) in ROBOTS.items()],
+                   *[("Fb_" + name, feedback_topic(state)) for name, (_, state) in ROBOTS.items()
+                     if FEEDBACK_HZ > 0]]
     tx_nodes = [*[name for name, _ in string_pubs], "DockPosePub"]
     pose_pubs = ("Truth", "Odom", "Tf")
     ros_nodes = ("Clock", *subscribers, *pose_pubs, *tx_nodes)
@@ -594,7 +607,39 @@ def graph():
             ],
         },
     )
-    return physics, tx_nodes
+    return physics, tx_nodes + joint_graph(time_out)
+
+
+def joint_graph(time_out):
+    """장착·체결 팔 4대의 관절 상태를 <kind>_robot/<side>/joint_states(sensor_msgs/JointState)로 발행한다.
+    대상 로봇(targetPrim)은 설비가 만들어진 뒤 런타임이 건다(cell_runtime/feedback.py). 주기는 Runtime이 정한다.
+    실패하면 발행만 빼고 경고한다(공정은 그대로)."""
+    if JOINT_HZ <= 0:
+        return []
+    keys = og.Controller.Keys
+    nodes = ["JS_" + name for name in ARM_SLOTS]
+    try:
+        og.Controller.edit(GRAPH, {
+            keys.CREATE_NODES: [*[(n, "isaacsim.ros2.bridge.ROS2PublishJointState") for n in nodes],
+                                *[("Gate_" + n, "omni.graph.action.Branch") for n in nodes]],
+            keys.CREATE_ATTRIBUTES: [(f"{GRAPH}/Runtime.outputs:tx_{n}", "bool") for n in nodes],   # 앞 edit의 노드는 전체 경로
+        })
+        connect, values = [], []
+        for name, n in zip(ARM_SLOTS, nodes):
+            topic = ROBOTS[name][1].rsplit("/", 1)[0] + "/joint_states"
+            values.append((f"{GRAPH}/{n}.inputs:topicName", topic))
+            connect += [(f"{GRAPH}/Runtime.outputs:execOut", f"{GRAPH}/Gate_{n}.inputs:execIn"),
+                        (f"{GRAPH}/Runtime.outputs:tx_{n}", f"{GRAPH}/Gate_{n}.inputs:condition"),
+                        (f"{GRAPH}/Gate_{n}.outputs:execTrue", f"{GRAPH}/{n}.inputs:execIn"),
+                        (f"{GRAPH}/Context.outputs:context", f"{GRAPH}/{n}.inputs:context"),
+                        (time_out, f"{GRAPH}/{n}.inputs:timeStamp")]
+        og.Controller.edit(GRAPH, {keys.CONNECT: connect, keys.SET_VALUES: values})
+        print("joint states", ", ".join(ROBOTS[name][1].rsplit("/", 1)[0] + "/joint_states" for name in ARM_SLOTS),
+              "%.0f Hz" % JOINT_HZ)
+        return nodes
+    except Exception as error:
+        carb.log_warn("[CellGraph] JointState 발행 노드 실패(공정은 그대로): %s" % error)
+        return []
 
 
 def main():
