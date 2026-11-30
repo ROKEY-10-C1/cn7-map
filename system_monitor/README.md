@@ -12,8 +12,8 @@ cd system_monitor
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
 python3 -m pip install -e .
-export ROS_DOMAIN_ID=101
-cn7-monitor --domain-id 101
+export ROS_DOMAIN_ID=177
+cn7-monitor                 # 기본 도메인 177
 ```
 
 설치 후에는 다른 디렉터리에서도 `cn7-monitor`, `cn7-remote`로 실행할 수 있습니다. 소스에서 실행하려면 이 폴더에서 `python3 -m cn7_monitor` 또는 `bash run.sh`를 사용합니다. Windows도 Python 3.10 이상과 의존성 설치 후 화면·리모컨 테스트가 가능하며, 실제 연결에는 해당 Python용 ROS2/rclpy가 추가로 필요합니다.
@@ -24,22 +24,24 @@ cn7-monitor --no-connect
 # 다른 창에서 독립 리모컨 열기
 cn7-remote --connect
 # 명시적으로 지정한 설정 사용
-cn7-monitor --config ./config/bindings.json --domain-id 101
+cn7-monitor --config ./config/bindings.json --domain-id 177
 # 설정 검사
 cn7-monitor --check-config
 ```
 
 rclpy는 pip 의존성에 넣지 않았습니다. ROS2 설치에서 제공합니다. 한글 글꼴이 없으면 Ubuntu에서 `fonts-noto-cjk`를 설치하세요. Qt xcb 플러그인 오류가 나면 해당 Ubuntu 버전에 맞는 xcb 런타임 라이브러리를 확인하세요. CPU/RAM/GPU 표시는 앱 실행 PC의 실제 값이며 원격 Isaac PC의 자원을 추정하지 않습니다.
 
-## 도메인 101 주의
+## 도메인 177 기본
 
-모니터 기본값은 **101**입니다. `--domain-id`, `CN7_ROS_DOMAIN`, `ROS_DOMAIN_ID`로 지정할 수 있으며 명령행 옵션이 우선합니다. 기존 셀 그래프의 기본값은 **102**이므로 모니터만 변경하면 연결되지 않습니다.
+모니터 기본값은 운영 셀·collector와 같은 **177**입니다. `--domain-id`, `CN7_ROS_DOMAIN`, `ROS_DOMAIN_ID`로 바꿀 수 있으며 명령행 옵션이 우선합니다. 운영 셀과 따로 시험하려면 다른 도메인(예: 101)으로 셀 그래프·시퀀서·모니터를 함께 맞춥니다.
 
 ```bash
 # Isaac 터미널: 101로 그래프 재생성, 외부 시퀀서 허가 대기
 CN7_ROS_DOMAIN=101 CN7_AUTO_RELEASE=none ./omnigraph/run.sh --build --gui
 # 시스템 ROS2 터미널: 외부 시퀀서
 CN7_ROS_DOMAIN=101 ROS_DOMAIN_ID=101 ./omnigraph/tools/cell_sequencer.sh
+# 모니터
+cn7-monitor --domain-id 101
 ```
 
 위 두 명령은 저장소 루트에서 실행합니다. 같은 domain에 여러 물리 셀을 동시에 실행하지 마세요.

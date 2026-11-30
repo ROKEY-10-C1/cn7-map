@@ -14,6 +14,8 @@ ROS2 토픽을 받아 중앙 PostgreSQL(이 PC 10.10.0.4, DB `cell`)에 쌓는�
 | `events` | AMR 상태, 정차·출발 허가, 셀 이벤트, 짝 없는 답·형식이 틀린 메시지 |
 | `recordings` | MinIO MCAP 메타데이터(`bucket`, `object_key`, 토픽, 시간 범위, 크기, sha256). `reason`은 `fail`(실패 전부)·`sample`(성공 장착·체결 약 10회에 1번)·`manual`(수동). 원본 파일 본문은 MinIO에 저장 |
 
+MCAP 원본 저장소(MinIO) 설치·키 규칙·보관 기간: [minio/README.md](minio/README.md).
+
 규칙: [설계 4.1절](../docs/superpowers/specs/2026-11-30-cell-data-collector-design.md). 토픽 이름은 `cn7_common/contract.py`.
 
 ```bash

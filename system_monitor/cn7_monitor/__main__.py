@@ -9,7 +9,7 @@ def main():
     parser.add_argument('--config', type=Path, default=config_root/'cn7_system_monitor'/'bindings.json')
     parser.add_argument('--no-connect', action='store_true')
     parser.add_argument('--check-config', action='store_true')
-    parser.add_argument('--domain-id', type=int, default=int(os.getenv('CN7_ROS_DOMAIN', os.getenv('ROS_DOMAIN_ID','101'))))
+    parser.add_argument('--domain-id', type=int, default=int(os.getenv('CN7_ROS_DOMAIN', os.getenv('ROS_DOMAIN_ID','177'))))
     args = parser.parse_args()
     if not 0 <= args.domain_id <= 232:parser.error('domain-id는 0~232 범위여야 합니다.')
     os.environ['ROS_DOMAIN_ID']=str(args.domain_id)

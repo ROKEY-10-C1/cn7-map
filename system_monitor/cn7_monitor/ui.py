@@ -220,7 +220,7 @@ class BindingDialog(QDialog):
 
 class MainWindow(QMainWindow):
     def __init__(self,config_path,*,auto_connect=True):
-        os.environ.setdefault('ROS_DOMAIN_ID',os.getenv('CN7_ROS_DOMAIN','101'))
+        os.environ.setdefault('ROS_DOMAIN_ID',os.getenv('CN7_ROS_DOMAIN','177'))
         super().__init__();self.config_path=Path(config_path);self.worker=None
         self.test_mode=False;self.test_receiver=None;self.test_received=0
         self.graph_data={"topics":[],"nodes":[]};self.latest_payloads={};self.interfaces={}

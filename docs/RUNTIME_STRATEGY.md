@@ -183,7 +183,7 @@ SELECT r.host, AVG(w.total_s) FROM wheel_results w JOIN runs r USING(run_id) GRO
 ```
 
 ### 중앙 DB 서버 (관제 PC)
-- PostgreSQL 16을 Docker로 띄운다. 설정 파일(`compose.yaml`)은 저장소에 두고, 비밀번호는 저장소에 넣지 않는다(`.env`, `.gitignore`).
+- Docker는 쓰지 않는다. PostgreSQL 16은 apt 패키지(systemd `postgresql`), MCAP 저장소(MinIO 호환 silo)와 collector는 pm2로 돈다. 비밀번호는 저장소에 넣지 않는다(`.env`, `.gitignore`). 접속은 [DB 접속](DB_ACCESS.md).
 - 같은 망의 Isaac PC만 5432 포트에 접속하게 막는다(`pg_hba.conf` 또는 방화벽에서 사설 대역만 허용).
 - 계정은 둘로 나눈다. Isaac writer용(INSERT만), 대시보드·분석용(SELECT만).
 - 접속 정보는 환경변수 `CELL_DB_URL`(예: `postgresql://cell_writer@<관제PC>:5432/cell`)로 준다. 코드와 README에는 주소·비밀번호를 적지 않는다.
@@ -215,6 +215,7 @@ ROS2 토픽
   - Stop·종료 때 `close()`로 종료 신호를 넣고 `join()`한다. 데몬 스레드라 그냥 끝내면 큐에 남은 기록이 사라진다. 종료 때 중앙 전송이 안 끝나도 로컬 outbox에는 남는다.
 
 ### MCAP 원본 관리 (MinIO)
+- 저장소는 관제 PC(10.10.0.4)의 MinIO다. 커뮤니티판 배포가 끝나 호환 포크 pgsty/silo 바이너리를 버전 고정해 pm2로 띄운다. 설치·키 규칙(`<reason>/<run_id>/<wheel>/<step>/<attempt>.mcap`)·보관 기간(fail 180일, success·manual 30일)은 [collectors/minio](../collectors/minio/README.md).
 - 원본 시계열은 rosbag2 MCAP 파일로 저장하고 MinIO에 둔다. PostgreSQL `recordings`에는 파일 본문이 아니라 메타데이터만 저장한다.
 - 권장 흐름: 로컬 SSD에 기록 완료 → sha256/크기 계산 → MinIO 업로드 → `recordings`에 `bucket/object_key` INSERT.
 - 녹화 대상(`recordings.reason`): 실패만 남기면 비교할 정상 곡선이 없으므로 성공 샘플도 남긴다. 녹화기는 최근 구간을 메모리 링 버퍼로 들고 있다가 아래 조건에서 앞뒤 구간을 파일로 쓴다.
@@ -239,6 +240,6 @@ ROS2 토픽
 1. `wheel_cell`(standalone)과 `omnigraph/cell_runtime`의 로직이 어디서 겹치는지 비교하고, 공용 모듈로 합칠 범위를 정한다.
 2. Standalone에 물리 직접 스텝, `--runs N`, 결과 JSON 출력을 붙인다.
 3. 랜덤 스폰(타이어 각도·위치)과 고장 주입을 시드와 `--config`로 제어한다.
-4. 관제 PC에 PostgreSQL(Docker)을 띄우고, 결과 sink와 백그라운드 writer(로컬 outbox → 중앙 전송)를 만든다. collector는 외부 노드 데이터가 필요해질 때 추가한다.
+4. 관제 PC에 PostgreSQL(apt, systemd)을 띄우고, 결과 sink와 백그라운드 writer(로컬 outbox → 중앙 전송)를 만든다. collector는 외부 노드 데이터가 필요해질 때 추가한다.
 5. README에 두 실행 경로(시연: Play / 검증: headless 반복)를 상대 경로로 적는다.
 6. AI 비전 항목 계획을 세운다.
