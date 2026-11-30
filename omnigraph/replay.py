@@ -176,3 +176,38 @@ class Player:
                 if attr is None:
                     attr = Sdf.AttributeSpec(spec, "visibility", Sdf.ValueTypeNames.Token)
                 attr.default = token
+
+
+# ---- 파일 저장·불러오기 (docs/replay/*.npz) ----
+def save(frames, path, meta=None):
+    """기록을 압축 npz로: 시각(N), 경로(P), World 행렬(N, P, 4, 4, 없으면 NaN), 보이기(N, V: 1 보임, 0 숨김, 255 없음)."""
+    import json
+    import numpy as np
+    paths = sorted({p for _, w, _ in frames for p in w})
+    vpaths = sorted({p for _, _, v in frames for p in v})
+    pi = {p: i for i, p in enumerate(paths)}
+    vi = {p: i for i, p in enumerate(vpaths)}
+    mats = np.full((len(frames), len(paths), 4, 4), np.nan, np.float32)
+    vis = np.full((len(frames), len(vpaths)), 255, np.uint8)
+    for k, (_, world, v) in enumerate(frames):
+        for p, m in world.items():
+            mats[k, pi[p]] = np.array(m, np.float64)
+        for p, token in v.items():
+            vis[k, vi[p]] = 0 if token == "invisible" else 1
+    np.savez_compressed(path, t=np.array([f[0] for f in frames]), paths=np.array(paths), mats=mats,
+                        vpaths=np.array(vpaths), vis=vis, meta=np.array(json.dumps(meta or {}, ensure_ascii=False)))
+
+
+def load(path):
+    import json
+    import numpy as np
+    d = np.load(path, allow_pickle=False)
+    paths, vpaths = [str(p) for p in d["paths"]], [str(p) for p in d["vpaths"]]
+    mats, vis = d["mats"], d["vis"]
+    frames = []
+    for k, t in enumerate(d["t"]):
+        world = {p: Gf.Matrix4d(*[float(v) for v in mats[k, i].ravel()])
+                 for i, p in enumerate(paths) if not np.isnan(mats[k, i, 0, 0])}
+        v = {p: ("invisible" if vis[k, i] == 0 else "inherited") for i, p in enumerate(vpaths) if vis[k, i] != 255}
+        frames.append((float(t), world, v))
+    return frames, json.loads(str(d["meta"]))

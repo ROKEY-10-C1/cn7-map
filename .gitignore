@@ -33,3 +33,6 @@ scene/cell_runtime.json
 
 # 로컬 DB 비밀번호 — 커밋하지 않음
 .env
+
+# 녹화 파일(크기 큼, 필요한 것만 git add -f)
+docs/replay/*.npz

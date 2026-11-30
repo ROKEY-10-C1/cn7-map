@@ -29,6 +29,7 @@ ap.add_argument("--gui", action="store_true", help="창을 띄운다 (Play는 �
 ap.add_argument("--play", action="store_true", help="--gui에서도 바로 Play")
 ap.add_argument("--build", action="store_true", help="장면·그래프를 다시 빌드한다")
 ap.add_argument("--t-max", type=float, default=400., help="물리 시간 상한(s), 헤드리스")
+ap.add_argument("--replay-file", help="docs/replay/*.npz 기록을 실제 시간으로 재생(장면을 열고 설비가 생기면 물리를 멈춤)")
 ap.add_argument("--until-placed", action="store_true", help="출고 칸에 차를 내려놓으면 끝(빈 AMR 복귀 생략)")
 args = ap.parse_args()
 
@@ -226,12 +227,27 @@ try:
     frames, f_wall, f_sim = 0, time.perf_counter(), 0.
     prof = PhysxProfile() if os.environ.get("CN7_PHYSX_PROFILE") == "1" else None
     rec = player = None
-    if args.gui and os.environ.get("CN7_RECORD") == "1":
+    replay_frames = None
+    if args.gui and (os.environ.get("CN7_RECORD") == "1" or args.replay_file):
         sys.path.insert(0, HERE)
-        from replay import Player, Recorder
-        rec = Recorder(omni.usd.get_context().get_stage())
+        from replay import Player, Recorder, load as load_replay, save as save_replay
+        if args.replay_file:
+            replay_frames, replay_meta = load_replay(args.replay_file)
+            print("REPLAY file %s: %d frames, meta %s" % (args.replay_file, len(replay_frames), replay_meta), flush=True)
+            if not timeline.is_playing():
+                timeline.play()
+        else:
+            rec = Recorder(omni.usd.get_context().get_stage())
     while app.is_running():
         app.update()
+        if replay_frames is not None and player is None:
+            rt_ = runtime()
+            if rt_ is not None and rt_.plant is not None and rt_.plant.state == "bound":
+                timeline.pause()                       # 설비(물리 차·로봇)가 생겼으니 물리를 멈추고 파일을 재생
+                player = Player(omni.usd.get_context().get_stage(), replay_frames,
+                                float(os.environ.get("CN7_REPLAY_SPEED", "1.0")))
+                replay_frames = None
+            continue
         if player is not None:                         # 재생 중: 물리는 멈춤, 기록을 실제 시간으로
             if timeline.is_playing() or timeline.is_stopped():
                 player.clear()                         # Play/Stop을 누르면 재생을 끝내고 장면을 되돌림
@@ -247,6 +263,13 @@ try:
                                     timeline.get_current_time() >= float(os.environ.get("CN7_RECORD_MAX_S", "400"))):
                 timeline.pause()                       # 공정 끝(충전 칸 주차): 물리 멈추고 재생
                 print("RECORD done: %d frames, sim %.1f s" % (len(rec.frames), timeline.get_current_time()), flush=True)
+                out_dir = os.environ.get("CN7_REPLAY_DIR") or os.path.join(REPO, "docs", "replay")
+                os.makedirs(out_dir, exist_ok=True)
+                out = os.path.join(out_dir, time.strftime("%Y%m%d-%H%M%S") + ".npz")
+                meta = {k: v for k, v in os.environ.items() if k.startswith(("CN7_", "MOUNT_"))}
+                meta["sim_s"] = round(timeline.get_current_time(), 2)
+                save_replay(rec.frames, out, meta)
+                print("RECORD saved: %s (%.1f MB)" % (out, os.path.getsize(out) / 1e6), flush=True)
                 player = Player(omni.usd.get_context().get_stage(), rec.frames,
                                 float(os.environ.get("CN7_REPLAY_SPEED", "1.0")))
                 continue
