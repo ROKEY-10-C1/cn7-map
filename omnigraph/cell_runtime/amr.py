@@ -300,6 +300,10 @@ class Amr:
         target = step["target"]
         lift = self.route["lift"][step["lift"]]
         self.elapsed += dt
+        if step["name"] == "게이트" and self.plant is not None and getattr(self.plant, "car_kinematic", None):
+            # 셀 입구에 오면 물리 차·허브 물리를 켠다(물리는 셀 안에서만, 2026-11-30): 도킹 전에 차가 패드에 자리 잡는다
+            self.plant.release_car()
+            carb.log_warn("[CellGraph] 셀 입구: 물리 차·허브 물리 켬")
 
         if step.get("wait"):
             station = step["wait"]

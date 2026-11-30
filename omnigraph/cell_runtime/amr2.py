@@ -83,9 +83,10 @@ class Amr2:
         st = self.plan[self.index]
         target, lift = st["target"], self.route["lift"][st["lift"]]
         speed, tol = self.route["speed"], self.route["tol"]
-        if st.get("wait") == "leader_undocked" and "undocked" not in self.leader.reported:
-            done = False                           # 셀 입구에서 대기(1번 차가 아직 셀에 있음)
-        else:
+        # 대기 단계도 셀 입구까지는 간다. 거기서 1번 차가 나가기 시작할 때(언도크)까지 끝나지 않을 뿐
+        # (2026-11-30: 예전엔 대기 단계에서 움직이지 않아 입고 통로 모퉁이에서 기다렸다)
+        hold = st.get("wait") == "leader_undocked" and "undocked" not in self.leader.reported
+        if True:
             x, y, yaw = self.pose
             dx, dy = target[0] - x, target[1] - y
             d_yaw = wrap(target[2] - yaw)
@@ -96,7 +97,7 @@ class Amr2:
             self.pose[1] += dy / f
             self.pose[2] = wrap(yaw + clamp(d_yaw, speed["yaw"] * dt))
             done = (math.hypot(dx, dy) <= tol["pos"] and abs(d_yaw) <= tol["yaw"]
-                    and abs(lift - self.lift) <= st.get("lift_tol", 1e-3))
+                    and abs(lift - self.lift) <= st.get("lift_tol", 1e-3)) and not hold
         self.lift += clamp(lift - self.lift, speed["lift"] * dt)
         self._carry()
         if done:

@@ -225,8 +225,31 @@ reason = "closed"
 try:
     frames, f_wall, f_sim = 0, time.perf_counter(), 0.
     prof = PhysxProfile() if os.environ.get("CN7_PHYSX_PROFILE") == "1" else None
+    rec = player = None
+    if args.gui and os.environ.get("CN7_RECORD") == "1":
+        sys.path.insert(0, HERE)
+        from replay import Player, Recorder
+        rec = Recorder(omni.usd.get_context().get_stage())
     while app.is_running():
         app.update()
+        if player is not None:                         # 재생 중: 물리는 멈춤, 기록을 실제 시간으로
+            if timeline.is_playing() or timeline.is_stopped():
+                player.clear()                         # Play/Stop을 누르면 재생을 끝내고 장면을 되돌림
+                player = None
+                rec = Recorder(omni.usd.get_context().get_stage())
+                continue
+            player.update()
+            continue
+        if rec is not None and timeline.is_playing():
+            rec.step(timeline.get_current_time())
+            rt_ = runtime()
+            if rt_ is not None and ("charging" in getattr(rt_.amr, "reported", ()) or
+                                    timeline.get_current_time() >= float(os.environ.get("CN7_RECORD_MAX_S", "400"))):
+                timeline.pause()                       # 공정 끝(충전 칸 주차): 물리 멈추고 재생
+                print("RECORD done: %d frames, sim %.1f s" % (len(rec.frames), timeline.get_current_time()), flush=True)
+                player = Player(omni.usd.get_context().get_stage(), rec.frames,
+                                float(os.environ.get("CN7_REPLAY_SPEED", "1.0")))
+                continue
         if os.environ.get("CN7_PROFILE_STOP_S") and timeline.get_current_time() >= float(os.environ["CN7_PROFILE_STOP_S"]):
             reason = "profile_done"
             break

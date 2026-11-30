@@ -61,6 +61,8 @@ class CellPlant:
         self.mount_offset = {}            # 캐리지 원점 → 장착 로봇 베이스(World 축)
         self.premove = {}                 # "L"/"R" → 체결 로봇이 재장전 준비 자세로 미리 움직이는 중
         self.frail = {}                   # "L"/"R" → 체결 캐리지 {"pos" F|R, "x", "gen", "target", "view"}
+        self.frozen = False               # 공정 끝난 차 짐을 비활성화했는가(freeze_payload)
+        self.freeze_pending = False
 
     # ---- 만들기 (물리 스텝 밖) ----
     def schedule_build(self):
@@ -206,6 +208,8 @@ class CellPlant:
                                     "target": None, "view": env.sim_view.create_rigid_body_view(
                                         [self.rail_cfg["fasten_carriages"][side]])}
         self.state = "bound"
+        if os.environ.get("CN7_CELL_ONLY_PHYSICS", "0") == "1":   # Fabric 실행기 기본 켬
+            self.hold_car()
         carb.log_warn("[CellGraph] 물리 설비 준비: 장착 %s, 체결 %s" % (sorted(self.units), sorted(self.fasten)))
 
     def edit(self):
@@ -240,11 +244,87 @@ class CellPlant:
             if prim:
                 self.UsdGeom.Imageable(prim).CreateVisibilityAttr().Set(self.UsdGeom.Tokens.invisible)
 
+    def _car_bodies(self):
+        """도킹 전 키네마틱으로 둘 몸체: 차체와 각 코너의 너클·허브(벨트 위 바퀴·타이어는 셀 안 일이라 제외)."""
+        from pxr import Usd, UsdPhysics
+        root = self.env.ROOT
+        out = []
+        car = self.stage.GetPrimAtPath(root + "/CN7")
+        if car and car.HasAPI(UsdPhysics.RigidBodyAPI):
+            out.append(car)
+        for w in WHEELS:
+            top = self.stage.GetPrimAtPath(root + "/" + w)
+            for prim in (Usd.PrimRange(top) if top else []):
+                if prim.GetName() in ("Wheel", "Tire"):
+                    continue
+                if prim.HasAPI(UsdPhysics.RigidBodyAPI) and "/Wheel/" not in str(prim.GetPath()) \
+                        and "/Tire/" not in str(prim.GetPath()):
+                    out.append(prim)
+        return out
+
+    def hold_car(self):
+        """셀 입구 전: 물리 차·허브를 키네마틱으로(물리는 셀 안에서만, 2026-11-30). AMR이 셀 입구(게이트 단계)에 오면
+        amr.Amr가 release_car로 원래 값을 되돌린다(도킹 때도 한 번 더 확인)."""
+        from pxr import UsdPhysics
+        self.car_kinematic = {}
+        with self.edit():
+            for prim in self._car_bodies():
+                attr = UsdPhysics.RigidBodyAPI(prim).GetKinematicEnabledAttr()
+                self.car_kinematic[str(prim.GetPath())] = bool(attr.Get()) if attr else False
+                UsdPhysics.RigidBodyAPI(prim).CreateKinematicEnabledAttr(True)
+        carb.log_warn("[CellGraph] 도킹 전: 물리 차·허브 %d개 키네마틱" % len(self.car_kinematic))
+
+    def release_car(self):
+        from pxr import UsdPhysics
+        with self.edit():
+            for path, value in getattr(self, "car_kinematic", {}).items():
+                prim = self.stage.GetPrimAtPath(path)
+                if prim:
+                    UsdPhysics.RigidBodyAPI(prim).CreateKinematicEnabledAttr(value)
+        self.car_kinematic = {}
+
     def activate(self):
+        self.release_car()                                  # 셀 안: 차·허브 물리 다시 켬
         self._show(True)
         self.active = True
         self.phase = STATION
         carb.log_warn("[CellGraph] B 도킹: 물리 설비로 교대")
+
+    def _schedule_freeze(self):
+        """물리 스텝 밖(다음 앱 업데이트)에서 freeze_payload를 한 번 부른다(스텝 안에서 prim을 지우면 위험)."""
+        import omni.kit.app
+
+        def once(_):
+            self._freeze_sub = None
+            try:
+                self.freeze_payload()
+            except Exception as error:
+                carb.log_error("[CellGraph] 차 짐 멈춤 실패: %s" % error)
+        self._freeze_sub = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(once)
+
+    def freeze_payload(self):
+        """AMR이 떠나고 체결이 모두 끝난 뒤(공정 결과 확정): 숨긴 물리 차·허브·바퀴·타이어·너트와 B의 물리 AMR을
+        키네마틱으로 바꿔 PhysX가 더 계산하지 않게 한다. 보이는 차(Fitted 사본)는 AMR이 싣고 간다. 설비 레이어에 쓰므로 Stop 때
+        되돌아간다(2026-11-30 결정 A: 공정이 끝난 물체만 멈춤, 결과 영향 없음 — 정지 상태에서도 0.15배였다)."""
+        from pxr import Usd, UsdPhysics
+        root = self.env.ROOT
+        paths = [root + "/CN7", root + "/DockedAMR", root + "/DockLift", "/World/ReloadedNuts"]
+        paths += [root + "/" + w for w in WHEELS]
+        paths += [f"/World/{side}FastenRobot/Head/Axis_{i}/Nut" for side in ("Left", "Right") for i in range(5)]
+        # prim을 지우면(비활성) 텐서 뷰(캐리지 이동)가 무효가 될 수 있어, 키네마틱으로만 바꾼다(속성 변경, 구조 변화 없음):
+        # 키네마틱끼리·정적과는 접촉을 계산하지 않고 동역학도 풀지 않는다
+        n = 0
+        with Usd.EditContext(self.stage, self.layer):
+            for path in paths:
+                top = self.stage.GetPrimAtPath(path)
+                if not top:
+                    continue
+                for prim in Usd.PrimRange(top):
+                    if prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                        UsdPhysics.RigidBodyAPI(prim).CreateKinematicEnabledAttr(True)
+                        n += 1
+        self.frozen = True
+        carb.log_warn("[CellGraph] 공정 끝난 차 짐 몸체 %d개를 키네마틱으로(물리 계산 제외)" % n)
 
     def deactivate(self):
         if VIS_DIAG:
@@ -564,6 +644,16 @@ class CellPlant:
         if not self.ready:
             return
         from pxr import Usd
+        if self.frozen:
+            # 차 짐을 멈춘 뒤: 캐리지 복귀만(차·바퀴·허브·너트는 비활성, 장착·체결 로봇은 쉼)
+            with Usd.EditContext(self.stage, self.layer):
+                self._motion()
+            return
+        if (self.phase == "done" and not self.freeze_pending and all(
+                f.state in ("DONE", "IDLE", "FAILED") for f in self.fasten.values())
+                and not self.busy_units()):
+            self.freeze_pending = True
+            self._schedule_freeze()
         try:
             # 제어가 만드는 prim(재장전 너트·체결 관절 등)은 설비 레이어에 쓴다. 편집 대상이 session이면 재장전 너트의
             # 처음 자세가 session(가장 강함)에 남아, PhysX가 설비 레이어에 쓰는 자세를 가려 GUI에서 너트가 매거진에
