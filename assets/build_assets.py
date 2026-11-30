@@ -267,8 +267,31 @@ def build_amr(src, out):
 
 
 # ---------------------------------------------------------------- car body and wheel
-CAR_PARTS = ("SedanShell", "Undertray", "TorsionBeam", "FrontSubframe", "DoorHandle", "Grille",
+CAR_PARTS = ("SedanShell", "Undertray", "TorsionBeam", "FrontSubframe",
              "Wheelhouse_", "FL", "FR", "RL", "RR")
+
+
+def restore_vehicle_colliders(stage, root):
+    """Use the existing collision sources independently of visual tessellation."""
+    source = Sdf.Layer.FindOrOpen(str(HERE/"vehicle"/"collision_geometry.usdc"))
+    if source is None:
+        raise FileNotFoundError("Missing vehicle/collision_geometry.usdc")
+    target = stage.GetRootLayer()
+    meshes = []
+
+    def collect(path):
+        spec = source.GetPrimAtPath(path)
+        if spec is not None and spec.typeName == "Mesh":
+            meshes.append(path)
+
+    source.Traverse(Sdf.Path(f"/{root}"), collect)
+    for path in meshes:
+        if target.GetPrimAtPath(path):
+            # Keep the new render shell beside the original collider at its existing prim path.
+            visual = path.ReplaceName(path.name + "Visual")
+            Sdf.CopySpec(target, path, target, visual)
+        if not Sdf.CopySpec(source, path, target, path):
+            raise RuntimeError(f"Could not restore vehicle collider {path}")
 
 
 def build_wheel(src, out):
@@ -277,9 +300,7 @@ def build_wheel(src, out):
     copy(src, stage, LIBRARY+"/Wheel_16", f"/{root}/Visuals", keep=None)
     finish(src, stage, root)
     rigid(prim, WHEEL_MASS, (0, 0, 0), wheel_inertia(CN7_R16))
-    for part in Usd.PrimRange(stage.GetPrimAtPath(f"/{root}/Visuals/Tire")):
-        if part.IsA(UsdGeom.Mesh):
-            collide(part, "convexHull")
+    restore_vehicle_colliders(stage, root)
     describe(prim, "CN7 wheel 205/55 R16 on 6.5J x 16", {
         "tire": CN7_R16.name, "rim": "6.5J x 16", "outerDiameterM": 2*CN7_R16.radius,
         "widthM": CN7_R16.width, "massKg": WHEEL_MASS, "pcdM": .1143, "centerBoreM": .0671,
@@ -300,9 +321,7 @@ def build_car(src, out, wheel_file):
          keep=lambda n: n.startswith(CAR_PARTS) and not n.startswith("Wheel_"))
     finish(src, stage, root)
     rigid(prim, BODY_MASS)
-    shell = stage.GetPrimAtPath(f"/{root}/Visuals/SedanShell/StampedBody")
-    if shell:
-        collide(shell, "convexHull")
+    restore_vehicle_colliders(stage, root)
     collide(stage.GetPrimAtPath(f"/{root}/Visuals/Undertray"))
     # Variant: the four wheels as fitted at the end of the line.
     variants = prim.GetVariantSets().AddVariantSet("wheels")

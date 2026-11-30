@@ -31,6 +31,16 @@ cd "$HOME/project"
 
 **CN7 | Live PhysX** 창에서 **Play**를 누릅니다. 기본은 주문 한 대의 전체 흐름입니다: AMR이 입고 버퍼 1번 칸의 차 밑으로 들어가 들어 올리고(위치결정 블록 팝업), 통로 끝에서 0°로 돌아 게이트로 가서 게이트 높이로 내린 뒤 도킹합니다(약 71초에 도킹). 게이트부터만 보려면 `--start gate`(차를 실은 채 게이트에서 출발, 약 19초에 도킹)를 붙입니다. `--assembly`는 셀 전체, `--hub-detail`은 허브, `--top`은 상부 카메라를 엽니다. `--seed`를 생략하면 휠의 초기 회전각과 허브 정지 각도·공차를 새로 뽑습니다.
 
+공장 전체를 같은 상부 카메라에서 비교하려면 저장소 루트에서 실행합니다.
+
+```bash
+./wheel_cell/run.sh --replay --top --quality balanced
+./wheel_cell/run.sh --replay --top --quality balanced --wireframe
+./wheel_cell/run.sh --top --quality balanced --seed 42 --show-colliders
+```
+
+라이브에서도 `--wireframe`을 사용할 수 있고, `--assembly`, `--wheel-detail`, `--hub-detail`로 작업부를 확대할 수 있습니다. `--show-colliders`는 Isaac Sim의 PhysX 충돌 윤곽 표시를 켭니다. 실제 충돌 형상을 확인할 때는 라이브 창에서 **Play**를 누릅니다. 키프레임 리플레이 USD는 시각 데이터만 담고 있어 해당 장면에서 표시할 실제 충돌 형상이 없습니다. 충돌 형상이 작성된 물리 USD를 `--stage`로 열면 그 형상을 표시합니다. 같은 카메라 옵션과 함께 `--stage /path/to/main/scene/wheel_cell.usda`를 붙이면 기준 장면을 비교할 수 있습니다.
+
 - 장면은 `map/scene/wheel_cell.usda`(루트)와 영역별 레이어로 나뉩니다. 라이브 실행에서 참조하는 모델과 별도의 키프레임 시연을 담습니다. 나눠서 작업하는 방법은 [`../scene/README.md`](../scene/README.md)를 보세요. `run.sh --replay` 또는 Isaac Sim의 기본 타임라인에서 시연을 재생할 수 있습니다.
 - `output/wheel_cell_physics.usdc`는 강체, 재료, 관절과 초기 자세를 포함합니다. Isaac Sim에서 직접 열면 초기 상태의 물리 실험과 자체 롤러 구동을 볼 수 있습니다. AMR 주행·파지·삽입 명령은 위 라이브 실행에서 작동합니다.
 - 기본 렌더링은 1080p RTX이며 `--quality cinematic`은 1440p 패스 트레이싱입니다. 실행기의 기본 VRAM 감시 기준은 8 GiB입니다. USD를 옮길 때는 `concrete.png`를 같은 폴더에 둡니다.

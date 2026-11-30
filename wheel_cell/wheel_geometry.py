@@ -1,21 +1,19 @@
-"""Machined wheel features and the rotor/caliper/suspension visual models."""
+"""Machined wheel features and the hub visual models."""
 
-from math import cos, hypot, pi, sin, tau
+from math import cos, pi, sin, tau
 
 import numpy as np
 from scipy.spatial import Delaunay
 from pxr import Sdf
 
 from fitment import (
-    ARCH_RADIUS, BORE, BOLT_CENTERS, CENTER_WEB_RADIUS, FLANGE_RADIUS, FRONT_ROTOR,
-    LUG_HOLE, OFFSET, PILOT, PILOT_LENGTH, PITCH, REAR_ROTOR, SEAT_MOUTH, STUD_DIAMETER,
+    ARCH_RADIUS, BORE, BOLT_CENTERS, CENTER_WEB_RADIUS, FLANGE_RADIUS,
+    LUG_HOLE, OFFSET, PILOT, PILOT_LENGTH, PITCH, SEAT_MOUTH, STUD_DIAMETER,
     STUD_PROJECTION, WEB_THICKNESS,
 )
-from visuals import ALLOY, BRUSHED, RUBBER, ZINC, mesh
+from visuals import ALLOY, RUBBER, ZINC, mesh
 
 IRON = (.13, .145, .158)
-CALIPER = (.26, .27, .29)
-SPRING = (.04, .056, .065)
 
 
 def profile(stage, path, sections, rgb, divisions=96, xy=(0., 0.)):
@@ -97,7 +95,7 @@ def barrel(stage,path,wheel):
         (r+.011,-half-.002),(r,-half),(r,-half+.016),(r-.010,-half+.026),
         (r-.010,half-.026),(r,half-.016),(r,half),(r+.011,half+.002),
         (r+.012,half+.006),(r+.009,half+.010),(r-.022,half+.010),
-        (r-.023,half-.025),(r-.022,-half+.026)],ALLOY,128)
+        (r-.023,half-.025),(r-.022,-half+.026)],ALLOY,48)
 
 
 def helix(stage,path,center,start,length,radius,wire,pitch,rgb,divisions=20,sides=6):
@@ -125,24 +123,10 @@ def nut(stage,path):
                                 (.0107,.009),(.0054,.009)],ALLOY,48)
 
 
-def hub(stage,root,front,side,cylinder,box):
-    diameter,thickness=FRONT_ROTOR if front else REAR_ROTOR
-    r=diameter/2
-    out=OFFSET-.028
-    hat_radius=FLANGE_RADIUS-.007
-    thickness_face=.006 if front else thickness/2
-    for suffix,z in (("Outboard",out),("Inboard",out-thickness+thickness_face)):
-        profile(stage,root+"/Disc"+suffix,[(hat_radius-.001,z-thickness_face),
-               (r-.0009,z-thickness_face),(r,z-thickness_face+.001),
-               (r,z-.001),(r-.001,z),(hat_radius-.001,z)],BRUSHED)
-    if front:
-        for j in range(24):
-            a=tau*j/24
-            ca,sa=cos(a),sin(a)
-            points=[(ca*u-sa*v,sa*u+ca*v,z) for z in (out-thickness+.005,out-.005)
-                    for u,v in ((.079,-.006),(.136,.002),(.136,.008),(.079,.001))]
-            indices=[3,2,1,0,4,5,6,7,0,1,5,4,1,2,6,5,2,3,7,6,3,0,4,7]
-            mesh(stage,root+f"/CoolingVane_{j}",points,[4]*6,indices,IRON)
+def hub(stage, root, cylinder):
+    out = OFFSET - .028
+    hat_radius = FLANGE_RADIUS - .007
+    thickness = .025
     profile(stage,root+"/HubFlange",[(.024,out-thickness+.004),(hat_radius+.003,out-thickness+.004),
             (hat_radius+.003,out),(FLANGE_RADIUS,OFFSET-.0012),(FLANGE_RADIUS-.001,OFFSET),
             (PILOT/2,OFFSET),(.024,OFFSET)],ZINC)
@@ -152,60 +136,11 @@ def hub(stage,root,front,side,cylinder,box):
     for i,(x,y) in enumerate(BOLT_CENTERS):
         profile(stage,root+f"/Stud_{i}",[(.0001,OFFSET-.007),(.0077,OFFSET-.007),
                 (.0077,OFFSET),(.00522,OFFSET),(.00522,OFFSET+STUD_PROJECTION-.0012),
-                (.0047,OFFSET+STUD_PROJECTION),(.0001,OFFSET+STUD_PROJECTION)],ZINC,40,(x,y))
+                (.0047,OFFSET+STUD_PROJECTION),(.0001,OFFSET+STUD_PROJECTION)],ZINC,20,(x,y))
         helix(stage,root+f"/Thread_{i}",(x,y),OFFSET+.00125,STUD_PROJECTION-.003,
-              STUD_DIAMETER/2-.00040,.00040,PITCH,ALLOY,16,5)
-
-    # Floating caliper: two pads, bridge, cast body, slider boots and bleeder.
-    px,py=(.106,-side*.062) if front else (-.099,-side*.057)
-    for i,z in enumerate((out+.003,out-thickness-.003)):
-        box(stage,root+f"/Pad_{i}",(px,py,z),(.036,.070,.006),IRON)
-    # Chamfered carrier bridge leaves the rotor running gap open between its legs.
-    outline=[(-.012,-.044),(.011,-.047),(.021,-.029),(.023,.022),
-             (.010,.047),(-.012,.045),(-.019,.023),(-.019,-.027)]
-    d=hypot(px,py)
-    ux,uy=px/d,py/d
-    points=[(ux*(r+.007+scale*.30*u)-uy*scale*v,
-             uy*(r+.007+scale*.30*u)+ux*scale*v,z) for z,scale in
-            ((out-thickness-.013,.73),(out-thickness-.006,1.),(out+.007,1.),(out+.012,.75))
-            for u,v in outline]
-    n=len(outline)
-    faces=[tuple(range(n-1,-1,-1)),tuple(range(3*n,4*n))]
-    faces.extend((i*n+j,i*n+(j+1)%n,(i+1)*n+(j+1)%n,(i+1)*n+j)
-                 for i in range(3) for j in range(n))
-    mesh(stage,root+"/CastBridge",points,[len(f) for f in faces],[v for f in faces for v in f],CALIPER,True)
-    cylinder(stage,root+"/PistonBore",(px,py,out-thickness-.013),.024,.028,CALIPER)
-    for i,dy in enumerate((-.044,.044)):
-        cylinder(stage,root+f"/GuideBoot_{i}",(px,py+dy,out-thickness/2),.010,thickness+.036,RUBBER)
-    cylinder(stage,root+"/Bleeder",(px,py+.019,out-.016),.005,.027,ALLOY,"Y")
+              STUD_DIAMETER/2-.00040,.00040,PITCH,ALLOY,8,4)
 
     cylinder(stage,root+"/Knuckle",(0,0,-.079),.064,.103,IRON)
-    # Suspension parts use the local wheel frame and are placed inboard of the barrel.
-    z=-.173 if front else -.185
-    dy=-side
-    cylinder(stage,root+"/DamperTube",(-.009,dy*.115,z),.025,.229,IRON,"Y")
-    cylinder(stage,root+"/DamperRod",(-.009,dy*.261,z),.011,.165,ALLOY,"Y")
-    spring_path=root+("/MacPhersonCoil" if front else "/SeparateRearCoil")
-    spring=helix(stage,spring_path,(0.,0.),0.,.146,.043 if front else .049,.0062,.032,SPRING)
-    # Rotate the coil axis from local Z to the vertical wheel-frame axis.
-    origin=(-.009 if front else .115,dy*.097,z)
-    spring.AddTranslateOp().Set(origin)
-    spring.AddRotateXOp().Set(side*90.)
-    if front:
-        y=side*.094
-        outline=[(-.041,-.079),(.045,-.083),(.134,-.22),(.141,-.29),
-                 (-.115,-.31),(-.127,-.26)]
-        points=[(x,y+off,z) for off in (-.011,.011) for x,z in outline]
-        count=len(outline)
-        faces=[tuple(range(count)),tuple(reversed(range(count,2*count)))]
-        faces.extend((j,(j+1)%count,(j+1)%count+count,j+count) for j in range(count))
-        mesh(stage,root+"/LowerControlArm",points,[len(f) for f in faces],
-             [v for f in faces for v in f],IRON,True)
-        cylinder(stage,root+"/BallJoint",(0.,y,-.084),.022,.032,ZINC,"Y")
-    else:
-        box(stage,root+"/TrailingArm",(.140,.010,-.136),(.308,.047,.058),IRON)
-        cylinder(stage,root+"/TrailingBushing",(.264,.007,-.147),.037,.08,RUBBER)
-        cylinder(stage,root+"/SpringSeat",(.115,dy*.092,z),.061,.018,ZINC,"Y")
 
 
 def wheelhouse(stage,root,x,side,hub_z,half_track):

@@ -30,7 +30,6 @@ _ensure_usd()
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import argparse
-import shutil
 import sqlite3
 from math import atan2, ceil, cos, degrees, hypot, sin, sqrt, tau
 from pathlib import Path
@@ -47,7 +46,7 @@ from fitment import (
 from physical_data import AMR_SIZE, AMR_WHEEL_RADIUS, DOCK_CLAMP_CLOSED, DOCK_CLAMP_OPEN, ROLLER_RADIUS
 from kmp1500_urdf import SCANNER_X, SCANNER_Y, SCANNER_Z, S300_SIZE
 from process import (
-    AMR_BAY_Y, AMR_DOCKED, AMR_GATE_LIFT, AMR_GATE_X, AMR_LIFTED, AXLE, BELT_Z, BUFFER_CAR_Z,
+    AMR_BAY_Y, AMR_DOCKED, AMR_GATE_LIFT, AMR_LIFTED, AXLE, BELT_Z, BUFFER_CAR_Z,
     BUFFER_SLOT_X, BUFFER_STAND_X, BUFFER_STAND_Y, CELL_Y, CN7_R16, DOCK_X, FASTEN_BASE_X, FEED_START_X, MOUNT_BASE_X, MOUNT_HUB_X, MOUNT_CLEAR, ROBOT_BASE_Y, FPS,
     HUB_Z, INDEX_TRAVEL, LINE_Y, NUT_CYCLE, NUT_DRIVE, NUT_ENGAGE, NUT_FINAL,
     REJECT_CRATE_Y, REJECT_GATE_HALF, REJECT_X, STATIONS, inbound_pickup, outbound_dropoff, schedule,
@@ -58,8 +57,8 @@ from wheel_geometry import barrel, center_web, hub as make_hub, nut as make_nut,
 from robot import Arm
 from cell_motion import (GRIP_AT, GRIP_CENTRE, HEAD_LENGTH, MAGAZINE, NUT_ADVANCE, NUT_PICK_AT, fasten_keys,
                          mount_keys, samples, solve_plan)
-from visuals import (ALLOY, BRUSHED, CONCRETE, DECAL_FILES, DECAL_SOURCE, GLASS, LIB, PANEL, RUBBER, ZINC, VisualAssets, add_instance,
-                     copy_mesh, decal_for, decal_prototype, finish, mesh)
+from visuals import (ALLOY, BRUSHED, CONCRETE, GLASS, LIB, PANEL, RUBBER, ZINC, VisualAssets, add_instance,
+                     copy_mesh, finish, mesh)
 
 BLUE = (.10, .34, .55)
 STEEL = (.38, .45, .49)
@@ -68,10 +67,7 @@ AMBER = (.85, .60, .039)
 WHITE = (.72, .77, .79)
 RED = (.73, .10, .08)
 TEAL = (.08, .58, .43)
-# Plant layout outside the cell: fence at CELL_Y (process.py), walkway, buffer guard, buffers, outer guard, wall.
-BUFFER_GUARD_Y = AMR_BAY_Y-2.65
-OUTER_GUARD_Y = AMR_BAY_Y+2.65
-HALL_Y = OUTER_GUARD_Y+.40
+HALL_Y = AMR_BAY_Y + 3.05
 FLOOR_Y = HALL_Y+.40
 # The outbound (-y) side is open (no hall wall); the floor ends as far out as on the inbound side.
 FLOOR_S = FLOOR_Y
@@ -81,11 +77,6 @@ FLOOR_S = FLOOR_Y
 FLOOR_X0, FLOOR_X1 = min(-11., CHARGE_BAY_X-CHARGE_BAY_SIZE[1]/2-1.0), max(10., EXIT_X+2.65, LAYOUT.supply_x+.7, RETURN_X+3.5)
 FLOOR_XMID, FLOOR_W = (FLOOR_X0+FLOOR_X1)/2, FLOOR_X1-FLOOR_X0
 FLOOR_MID, FLOOR_LEN = (FLOOR_Y-FLOOR_S)/2, FLOOR_Y+FLOOR_S
-# AMR travel zones painted on the floor: the car-carrying AMR's swept area (CN7 body 4.71 x 1.825 m
-# plus 0.1 m) and the in-place turn circles at the aisle ends.
-CAR_HALF = (4.71/2, 1.825/2)
-ZONE_MARGIN = .10
-ZONE_FILL = (.78, .70, .44)
 # Fixed fastening robot: Kawasaki RS080N from the fastening team (map_fasten/, main 1fc0e9c).
 RS080N_ASSETS = Path(__file__).resolve().parent.parent/"map_fasten"/"assets"
 KAWASAKI_GRAY = (.84, .85, .86)    # displayColor of map_fasten/assets/RS080N.usdc
@@ -211,29 +202,6 @@ def belt(stage, name, a, b, width=.8, outlet_x=None):
     return gate
 
 
-def fence(stage, path, a, b, height=1.46):
-    dx,dy=b[0]-a[0],b[1]-a[1]
-    for i in range(ceil(hypot(dx,dy)/1.40)):
-        count=ceil(hypot(dx,dy)/1.40)
-        t=(i+.5)/count
-        length=hypot(dx,dy)/count
-        node,_=xform(stage, path+f"/Panel_{i}", (a[0]+dx*t,a[1]+dy*t,0.))
-        node.AddRotateZOp().Set(degrees(atan2(dy,dx)))
-        panel=str(node.GetPath())
-        for j in (-1,1):
-            box(stage,panel+f"/Stile_{j+1}",(j*length/2,0,height/2),(.045,.06,height),AMBER)
-            box(stage,panel+f"/Header_{j+1}",(0,0,.10 if j<0 else height-.018),(length,.04,.036),AMBER)
-        # One batched mesh for the thin wire faces.
-        points=[]
-        for j in range(1,ceil(length/.084)):
-            x=-length/2+j*.084
-            points.extend(((x,-.005,.10),(x+.008,-.005,.10),(x+.008,-.005,height-.018),(x,-.005,height-.018)))
-        for j in range(ceil((height-.14)/.081)):
-            z=.10+j*.081
-            points.extend(((-length/2,-.005,z),(length/2,-.005,z),(length/2,-.005,z+.008),(-length/2,-.005,z+.008)))
-        mesh(stage,panel+"/SafetyMesh",points,[4]*(len(points)//4),list(range(len(points))),BRUSHED,True)
-
-
 def charging_bays(stage, root):
     """AMR charging bays west of the outbound buffer, beside the end of the west AMR aisle: a zone floor,
     three hatched bays stacked along y (the AMR stands along x, heading -x) and a contact charger at each
@@ -271,10 +239,7 @@ def charging_bays(stage, root):
 
 def parking(stage, root, side):
     bay_y=side*AMR_BAY_Y
-    marker=(.06,.53,.74)
     for i,x in enumerate(BUFFER_SLOT_X):
-        box(stage,root+f"/Line_{i}_a",(x-.99,bay_y,.004),(.032,4.98,.004),marker)
-        box(stage,root+f"/Line_{i}_b",(x+.99,bay_y,.004),(.032,4.98,.004),marker)
         if side>0:
             # Live PhysX and the ROS bridge drive these waiting cars with replay disabled.
             pos,_=xform(stage,root+f"/Vehicle_{i}",(x,bay_y,BUFFER_CAR_Z))
@@ -282,7 +247,6 @@ def parking(stage, root, side):
             pos.CreateVisibilityAttr("invisible")
             car=str(pos.GetPath())
             add_instance(stage,car+"/Body",LIB+"/Body")
-            add_instance(stage,car+"/Decal",decal_prototype(stage,decal_for(i+1)))
             for name,(axle,sign) in STATIONS.items():
                 y=sign*half_track(axle)
                 cylinder(stage,car+f"/Hub_{name}",(axle,y,HUB_Z),.132,.065,ALLOY,"Y")
@@ -297,45 +261,6 @@ def parking(stage, root, side):
                     (x-side*sign*BUFFER_STAND_Y,bay_y-side*end*BUFFER_STAND_X,(top+BUFFER_CAR_Z)/2),
                     (.20,.20,top+BUFFER_CAR_Z),STEEL)
 
-
-def amr_zones(stage, path):
-    """Floor paint for where the AMR runs with a car: a tinted fill (z 1-2.6 mm, under the lane and
-    slot lines) with amber edge lines and turn circles at the aisle ends."""
-    half_l, half_w = CAR_HALF[0]+ZONE_MARGIN, CAR_HALF[1]+ZONE_MARGIN
-    turn = hypot(*CAR_HALF)+ZONE_MARGIN          # car corner radius when it turns in place
-    cut = sqrt(turn**2-half_l**2)                # where a straight lane edge meets the circle
-    fill = lambda name, x0, x1, y0, y1, rgb=ZONE_FILL: box(
-        stage, path+f"/{name}", ((x0+x1)/2, (y0+y1)/2, .0018), (x1-x0, y1-y0, .0016), rgb)
-    def line(name, a, b, rgb=AMBER, width=.06):
-        (x0, y0), (x1, y1) = a, b
-        size = (abs(x1-x0)+width, width, .003) if y0 == y1 else (width, abs(y1-y0)+width, .003)
-        box(stage, path+f"/{name}", ((x0+x1)/2, (y0+y1)/2, .004), size, rgb)
-    gx, rx = AMR_GATE_X, RETURN_X
-    # West aisle (inbound only): inbound lane head -> gate, car lengthwise along x.
-    fill("Aisle", gx-half_l, gx+half_l, -half_w, AMR_BAY_Y)
-    for k, x in enumerate((gx-half_l, gx+half_l)):
-        line(f"AisleEdge_{k}", (x, -half_w), (x, AMR_BAY_Y-cut))
-    line("AisleEnd", (gx-half_l, -half_w), (gx+half_l, -half_w))
-    # Forward exit -> east return aisle -> outbound lane head (car lengthwise along x).
-    fill("ExitLane", EXIT_X, rx-half_l, -half_w, half_w)
-    for k, e in enumerate((-1, 1)):
-        line(f"ExitLaneEdge_{k}", (EXIT_X, e*half_w), (rx-half_l, e*half_w))
-    fill("ReturnAisle", rx-half_l, rx+half_l, -AMR_BAY_Y, half_w)
-    for k, x in enumerate((rx-half_l, rx+half_l)):
-        line(f"ReturnAisleEdge_{k}", (x, -AMR_BAY_Y+cut), (x, half_w if k else -half_w))
-    line("ReturnAisleEnd", (rx-half_l, half_w), (rx+half_l, half_w))
-    # Buffer lanes: the AMR crabs along the slot row with the car across it, from the west aisle
-    # into the inbound lane and from the east aisle into the outbound lane.
-    for side, label, head, tail in ((1, "In", gx, BUFFER_SLOT_X[-1]+half_w),
-                                    (-1, "Out", rx, BUFFER_SLOT_X[0]-half_w)):
-        y = side*AMR_BAY_Y
-        inward = 1 if tail > head else -1
-        fill(f"{label}Lane", min(head, tail), max(head, tail), y-half_l, y+half_l)
-        for k, e in enumerate((-1, 1)):
-            line(f"{label}LaneEdge_{k}", (head+inward*cut, y+e*half_l), (tail, y+e*half_l))
-        line(f"{label}LaneEnd", (tail, y-half_l), (tail, y+half_l))
-        cylinder(stage, path+f"/{label}Turn", (head, y, .0018), turn, .0016, ZONE_FILL)
-        ring(stage, path+f"/{label}TurnEdge", (head, y, .004), turn+.03, turn-.03, .003, AMBER, 96)
 
 def concrete_floor(stage, path):
     box(stage,path+"/Slab",(FLOOR_XMID,FLOOR_MID,-.108),(FLOOR_W,FLOOR_LEN,.2),CONCRETE)
@@ -406,51 +331,17 @@ def tiered_feed(stage, label, side):
 def factory(stage, arm):
     path="/World/Factory"
     concrete_floor(stage,path)
-    for i,k in enumerate(range(int(FLOOR_X0//2.5)+1,ceil(FLOOR_X1/2.5)),1):   # every 2.5 m inside the edges
-        box(stage,path+f"/FloorJoint_{i}",(k*2.5,FLOOR_MID,.001),(.007,FLOOR_LEN-.05,.002),(.17,.19,.20))
-    joints,south=int(FLOOR_Y//2.5),int(FLOOR_S//2.5)
-    for j in range(-south,joints+1):
-        box(stage,path+f"/TransverseJoint_{j+south}",(FLOOR_XMID,j*2.5,.001),(FLOOR_W-.04,.007,.002),(.17,.19,.20))
     box(stage,path+"/DockPlate",(DOCK_X+WHEELBASE,0,-.012),(4.95+2*WHEELBASE,2.22,.024),(.15,.18,.20))
-    for i in range(int((-2.69-(AMR_GATE_X+.47))/.48)+1):     # gate -> dock arrow
-        box(stage,path+f"/AMR_Center_{i}",(AMR_GATE_X+.47+i*.48,0,.003),(.265,.045,.005),(.04,.54,.78))
-    arrow_points=[(-2.62,0.,.004),(-3.06,.20,.004),(-3.06,.071,.004),
-                  (-3.52,.071,.004),(-3.52,-.071,.004),(-3.06,-.071,.004),(-3.06,-.20,.004)]
-    mesh(stage,path+"/DockDirection",arrow_points,[3,4],[0,1,6,2,3,4,5],(.04,.54,.78),True)
-    amr_zones(stage,path+"/AMRZone")
     datums, _ = xform(stage, "/World/LayoutDatums")
     datums.GetPrim().CreateAttribute("cell:amrStopsX", Sdf.ValueTypeNames.DoubleArray).Set(list(LAYOUT.stops))
     datums.GetPrim().CreateAttribute("cell:floorRise", Sdf.ValueTypeNames.Double).Set(LAYOUT.floor_rise)
     for name, x in zip(("ParkA","IndexB","IndexC","Exit"), LAYOUT.stops):
         xform(stage, f"/World/LayoutDatums/{name}", (x,0,0))
-        if name!="Exit":
-            box(stage,f"{path}/AMR_{name}",(x,0,.004),(.06,2.10,.004),TEAL)
-    for i in range(1,5):
-        x = FINAL_X+(EXIT_X-FINAL_X)*i/5
-        box(stage,f"{path}/AMR_ExitLine_{i}",(x,0,.004),(.30,.045,.004),TEAL)
-    for i in range(int((RETURN_X-.24-EXIT_X)/.48)+1):      # forward exit -> east return aisle
-        box(stage,f"{path}/AMR_Return_{i}",(EXIT_X+.24+i*.48,0,.005),(.265,.045,.005),(.04,.54,.78))
     for side, name in ((1,"Left"),(-1,"Right")):
         for role, x in (("Mount",MOUNT_HUB_X),("Fasten",FASTEN_HUB_X)):
             xform(stage, f"/World/LayoutDatums/{name}{role}", (x,side*LAYOUT.work_hub_y,LAYOUT.work_hub_z))
 
-    cell_floor=(.36,.43,.52)  # inside-cell tint from the layout legend; the dock plate stays dark
-    for name,(x0,x1,y0,y1) in (("Left",(-4.52,6.65,1.11,CELL_Y)),("Right",(-4.52,6.65,-CELL_Y,-1.11)),
-                               ("Entry",(-4.52,DOCK_X-2.475,-1.11,1.11)),("Exit",(DOCK_X+2.475+WHEELBASE,5.65,-1.11,1.11))):
-        box(stage,path+f"/CellFloor_{name}",((x0+x1)/2,(y0+y1)/2,.0015),(x1-x0,y1-y0,.002),cell_floor)
     for side,label in ((1,"Left"),(-1,"Right")):
-        # Inbound (+y) runs on the west aisle, outbound (-y) on the east return aisle.
-        ax,inward=(AMR_GATE_X,1) if side>0 else (RETURN_X,-1)
-        for i in range(int((AMR_BAY_Y-.24)/.48)+1):
-            box(stage,path+f"/AMR_{label}_{i}",(ax,side*(.24+i*.48),.005),
-                (.044,.26,.005),(.04,.54,.78))
-        # AMR loop between the buffer lane and its aisle, dashed as in the layout image.
-        for i in range(4):
-            box(stage,path+f"/AMR_{label}Loop_{i}",(ax+inward*(.30+i*.48),side*AMR_BAY_Y,.005),
-                (.26,.044,.005),(.04,.54,.78))
-        tip=[(ax+inward*2.38,side*AMR_BAY_Y,.006),(ax+inward*2.02,side*AMR_BAY_Y+.20,.006),
-             (ax+inward*2.02,side*AMR_BAY_Y-.20,.006)]
-        mesh(stage,path+f"/AMR_{label}LoopArrow",tip,[3],[0,1,2],(.04,.54,.78),True)
         parking(stage,path+f"/{label}VehicleBuffer",side)
         if side<0:
             charging_bays(stage,path+"/AMRCharging")
@@ -459,41 +350,11 @@ def factory(stage, arm):
         fasten_flange = fixed_robot(stage, f"{path}/{label}FastenRobot", arm, FASTEN_BASE_X, side, "tighten")
         fasten_head(stage, fasten_flange+"/FastenHead")
         magazine(stage, f"{path}/{label}NutMagazine", side)
-        # Enclose the outboard conveyors. Maintenance doors open onto the walkway.
-        fy = side*CELL_Y
-        fence(stage,path+f"/{label}InnerGuard",(-2.70,fy),(6.65,fy),1.80)
-        fence(stage,path+f"/{label}ServiceGuard",(-4.52,fy),(-3.80,fy),1.80)
-        door = path+f"/{label}MaintenanceGuard"
-        fence(stage,door,(-3.79,fy),(-2.71,fy),1.80)
-        box(stage,door+"/Interlock",(-2.74,fy+side*.05,1.42),(.10,.07,.13),AMBER)
-        box(stage,door+"/Handle",(-2.83,fy+side*.07,1.05),(.045,.06,.20),DARK)
-        for x, tag, opening in ((-4.52, "AMR", 1.50), (6.65, "Infeed", 1.16)):
-            spans = ((opening, CELL_Y),) if tag=="AMR" else (
-                (opening, LINE_Y-.48), (LINE_Y+.48, CELL_Y))
-            for i,(lower,upper) in enumerate(spans):
-                fence(stage,f"{path}/{label}{tag}Guard_{i}",(x,side*lower),(x,side*upper),1.80)
-            box(stage,path+f"/{label}{tag}Guard_0/LightCurtainPost",(x,side*opening,.90),
-                (.065,.065,1.80),AMBER)
-        for x,tag in ((-3.94,"Service"),(6.44,"Supply")):
-            station = path+f"/{label}{tag}GuardControl"
-            box(stage,station+"/Post",(x,fy+side*.09,.62),(.07,.08,1.24),BRUSHED)
-            box(stage,station+"/Plate",(x,fy+side*.14,1.15),(.12,.06,.16),AMBER)
-            cylinder(stage,station+"/EmergencyStop",(x,fy+side*.19,1.18),.034,.04,RED,"Y")
-        # Walkway between the cell fence and the vehicle buffer, as in the layout image.
-        fence(stage,path+f"/{label}BufferGuard",(-4.52,side*BUFFER_GUARD_Y),(4.95,side*BUFFER_GUARD_Y))
-        for k,y in enumerate((CELL_Y+.18,BUFFER_GUARD_Y-.18)):
-            box(stage,path+f"/CellFloor_{label}Walkway_{k}",(.215,side*y,.004),(9.47,.06,.003),AMBER)
-        fence(stage,path+f"/{label}OuterGuard",(-5.55,side*OUTER_GUARD_Y),(6.10,side*OUTER_GUARD_Y))
-        # Outbound side: the end guard stops at the walkway so the outbound lane opens to the east aisle.
-        fence(stage,path+f"/{label}EndGuard",(5.65,side*(CELL_Y+.02)),
-              (5.65,side*(OUTER_GUARD_Y if side>0 else BUFFER_GUARD_Y)))
         if side>0:
             reject_gate=belt(stage,label+"Feed",(FEED_START_X,side*LINE_Y),(LAYOUT.ramp_bottom_x,side*LINE_Y),.67,outlet_x=REJECT_X)
         else:
             belt(stage,label+"Feed",(FEED_START_X,side*LINE_Y),(LAYOUT.ramp_bottom_x,side*LINE_Y),.67)
         tiered_feed(stage,label,side)
-        for j in (-1,1):
-            beacon(stage,path+f"/{label}Signal_{j+1}",(j*4.65,side*CELL_Y))
     belt(stage,"QA_Reject",(REJECT_X,LINE_Y+.38),(REJECT_X,REJECT_CRATE_Y-.22),.67)
     box(stage,path+"/RejectCrate",(REJECT_X,REJECT_CRATE_Y,.255),(.72,.42,.48),RED)
     industrial_hall(stage,path)
@@ -526,13 +387,6 @@ def factory(stage, arm):
     return reject_gate
 
 
-def beacon(stage, root, xy):
-    x,y=xy
-    cylinder(stage,root+"/Post",(x,y,.69),.035,1.35,BRUSHED)
-    for i,rgb in enumerate((TEAL,AMBER,RED)):
-        cylinder(stage,root+f"/Signal_{i}",(x,y,1.38+i*.062),.045,.055,rgb)
-
-
 def industrial_hall(stage, root):
     wall = (.51, .55, .58)
     bay = FLOOR_W/4
@@ -558,7 +412,9 @@ def industrial_hall(stage, root):
         box(stage, root+f"/EndUpright_{i}", (FLOOR_X1-.18, y0+(i+1)*width, 2.45), (.16, .17, 4.9), BRUSHED)
     for i, x in enumerate((FLOOR_X0+.2, *(FLOOR_X0+k*bay for k in (1, 2, 3)), FLOOR_X1-.2)):
         box(stage, root+f"/Column_{i}", (x, HALL_Y-.26, 2.61), (.28, .24, 5.2), BRUSHED)
-        box(stage, root+f"/ColumnFoot_{i}", (x, HALL_Y-.26, .10), (.43, .37, .20), ZINC)
+        # Shift only the foot nearest the loaded AMR route, keeping it under the column.
+        foot_y = HALL_Y - .26 + (.04 if i == 1 else 0.)
+        box(stage, root+f"/ColumnFoot_{i}", (x, foot_y, .10), (.43, .37, .20), ZINC)
         box(stage, root+f"/RoofBeam_{i}", (x, HALL_Y-.52, 5.13), (.16, 1.24, .24), BRUSHED)
         for j, y in enumerate((-AMR_BAY_Y, -1.65, 1.65, AMR_BAY_Y)):
             fixture = f"/World/Lighting/Strip_{i}_{j}"
@@ -568,13 +424,6 @@ def industrial_hall(stage, root):
             rect.CreateHeightAttr(.19)
             rect.CreateIntensityAttr(650 if i in (1, 2, 3) else 380)
     box(stage,root+"/RoofEdge",(FLOOR_XMID,HALL_Y-.39,5.16),(FLOOR_W-.25,.16,.23),BRUSHED)
-    for i, x in enumerate((7.20, 7.92, 8.64, 9.36)):
-        cabinet = root+f"/Panel_{i}"
-        box(stage, cabinet+"/Housing", (x, -4.88, .96), (.66, .52, 1.86), PANEL)
-        box(stage, cabinet+"/Door", (x, -4.606, .97), (.611, .026, 1.69), (.49, .53, .53))
-        box(stage, cabinet+"/Latch", (x+.22, -4.576, 1.05), (.031, .035, .15), RUBBER)
-        for j in range(5):
-            box(stage, cabinet+f"/Vent_{j}", (x, -4.589, .52+j*.057), (.42, .016, .015), RUBBER)
 
 
 def amr_housing(stage, root):
@@ -631,22 +480,14 @@ def carrier(stage, assets, root):
     return model, position, yaw, lift
 
 
-def vehicle_body(stage, h, number=1):
+def vehicle_body(stage, h):
     add_instance(stage, h+"/SedanShell", LIB+"/Body")
-    add_instance(stage, h+"/DoorDecal", decal_prototype(stage, decal_for(number)))
     box(stage, h+"/Undertray", (0, 0, 1.035), (3.43, 1.02, .115), DARK)
     beam_x=-AXLE+.14
     for i,x in enumerate((beam_x-.039,beam_x+.039)):
         box(stage,h+f"/TorsionBeamFlange_{i}",(x,0.,HUB_Z-.022),(.018,1.32,.074),BRUSHED)
     box(stage,h+"/TorsionBeamWeb",(beam_x,0.,HUB_Z-.056),(.093,1.32,.021),BRUSHED)
     box(stage, h+"/FrontSubframe", (1.36, 0, HUB_Z+.06), (.43, 1.23, .10), BRUSHED)
-    for side, suffix in ((-1, "R"), (1, "L")):
-        for n, x in enumerate((-.43, .43)):
-            box(stage, h+f"/DoorHandle_{suffix}{n}", (x, side*.858, 1.574),
-                (.128, .026, .023), ALLOY)
-    box(stage, h+"/Grille", (2.337, 0, 1.37), (.047, 1.15, .13), RUBBER)
-    for i in range(5):
-        box(stage, h+f"/GrilleSlat_{i}", (2.364, 0, 1.331+i*.022), (.012, 1.11, .006), BRUSHED)
     for name,(x,side) in STATIONS.items():
         hub = h+"/"+name
         y = half_track(x)
@@ -655,7 +496,7 @@ def vehicle_body(stage, h, number=1):
         prototype=LIB+f"/Corner_{name}"
         if not stage.GetPrimAtPath(prototype):
             UsdGeom.Xform.Define(stage,prototype)
-            make_hub(stage,prototype,x>0,side,cylinder,box)
+            make_hub(stage,prototype,cylinder)
         link.GetPrim().GetReferences().AddInternalReference(prototype)
         # The per-vehicle nuts remain separately animated children of this frame.
         wheelhouse(stage,h+f"/Wheelhouse_{name}",x,side,HUB_Z,y)
@@ -699,7 +540,6 @@ def wheel_visual(stage, assets, path, wheel, damaged):
             mesh(stage, path+f"/Spoke_{i}/Blade_{j}", points, [4]*6,
                  [0, 1, 3, 2, 4, 6, 7, 5, 0, 4, 5, 1, 2, 3, 7, 6,
                   0, 2, 6, 4, 1, 5, 7, 3], ALLOY, double=True)
-    cylinder(stage, path+"/ValveStem", (-.88*wheel.inner, .049, .083), .005, .017, RUBBER)
 
 
 def rs080n_library(stage):
@@ -819,7 +659,7 @@ def order(stage, assets, arm, data, record):
     car_yaw.Set(-90.)
     move(car_pos,0.,(slot_x,AMR_BAY_Y,BUFFER_CAR_Z))
     car_yaw.Set(-90.,0.)
-    vehicle_body(stage,car_path,number)
+    vehicle_body(stage,car_path)
     index_start=front+MOUNT_CLEAR
     redock=index_start+INDEX_TRAVEL
     dock_clamps(stage,root,start+AMR_DOCKED,index_start,base_x=DOCK_X)
@@ -966,8 +806,6 @@ def main():
     stage.SetEndTimeCode(frame(end_time))
     args.output.mkdir(parents=True, exist_ok=True)
     write_concrete(args.output/"concrete.png")
-    for name in DECAL_FILES:
-        shutil.copy2(DECAL_SOURCE.parent/name, args.output/name)
     usd = args.output/"wheel_cell.usdc"
     if not stage.GetRootLayer().Export(str(usd)):
         raise OSError(f"Could not export {usd}")

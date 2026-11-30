@@ -113,6 +113,25 @@ def update_live_status(cell, labels, seed):
         labels[unit.name].text = f"{unit.name}  {unit.phase}  |  {details}"
 
 
+def configure_debug_view(args, stage):
+    import carb
+    from omni.physx.bindings import _physx
+
+    settings = carb.settings.get_settings()
+    settings.set_int("/rtx/wireframe/mode", 1 if args.wireframe else 0)
+    settings.set_string("/exts/omni.kit.viewport.menubar.render/shadingMode",
+                        "wireframe" if args.wireframe else "default")
+    settings.set_int(_physx.SETTING_DISPLAY_COLLIDERS, 2 if args.show_colliders else 0)
+    if args.show_colliders:
+        from pxr import UsdPhysics
+
+        settings.set_bool(_physx.SETTING_VISUALIZATION_COLLISION_MESH, False)
+        if args.replay and not any(prim.HasAPI(UsdPhysics.CollisionAPI)
+                                   for prim in stage.Traverse()):
+            print("This keyframe stage has no authored colliders. Open the live cell to inspect its PhysX shapes.",
+                  flush=True)
+
+
 def play(app, args):
     import omni.timeline
     import omni.usd
@@ -131,6 +150,7 @@ def play(app, args):
     if viewport:
         viewport.camera_path = Sdf.Path(f"/World/{args.camera}")
         viewport.set_texture_resolution(QUALITY[args.quality][:2])
+    configure_debug_view(args, stage)
     physics_setup=bool(stage.GetPrimAtPath("/World/Live/Physics"))
     if physics_setup and args.seed is not None:
         raise ValueError("Use scene/wheel_cell.usda for live control with --seed.")
@@ -201,6 +221,8 @@ def main():
     parser.add_argument("--start-at", type=float, default=0.)
     parser.add_argument("--quality", choices=QUALITY, default="high")
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--wireframe", action="store_true")
+    parser.add_argument("--show-colliders", action="store_true")
     parser.add_argument("--seed", type=int)
     parser.add_argument("--start", choices=("buffer", "gate"), default="buffer")
     args = parser.parse_args()

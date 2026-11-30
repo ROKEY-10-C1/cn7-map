@@ -319,7 +319,7 @@ def wheel(stage, M, V, rng):
         UsdGeom.Imageable(p).CreatePurposeAttr("guide")
     tv = stage.DefinePrim(tp+"/Visual", "Xform")
     tv.GetReferences().AddReference(str(WHEEL_USD))
-    for name in ("Barrel", "CenterWeb", "Spoke_0", "Spoke_1", "Spoke_2", "Spoke_3", "Spoke_4", "ValveStem"):
+    for name in ("Barrel", "CenterWeb", "Spoke_0", "Spoke_1", "Spoke_2", "Spoke_3", "Spoke_4"):
         stage.OverridePrim(tp+f"/Visual/Visuals/{name}").SetActive(False)
     visual_only(stage, tp+"/Visual")
     mount = joint(stage, "/World/TireMount", "d6", rim.GetPath(), tire.GetPath())

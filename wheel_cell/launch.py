@@ -49,6 +49,8 @@ def main():
                         help="Seek to this scene time when starting")
     parser.add_argument("--quality", choices=("balanced", "high", "cinematic"), default="high")
     parser.add_argument("--config", type=Path, help="JSON overrides for cell_config.DEFAULTS")
+    parser.add_argument("--wireframe", action="store_true", help="Show visual mesh edges")
+    parser.add_argument("--show-colliders", action="store_true", help="Show PhysX collider outlines")
     parser.add_argument("--smoke-frames", type=int, default=0, help="Render N updates headless, then exit")
     args = parser.parse_args()
     replay = args.replay or args.start_at is not None
@@ -73,6 +75,10 @@ def main():
         flags = ["--camera", args.camera, "--start-at", str(args.start_at or 0.), "--quality", args.quality]
         if replay:
             flags.append("--replay")
+        if args.wireframe:
+            flags.append("--wireframe")
+        if args.show_colliders:
+            flags.append("--show-colliders")
         if args.seed is not None:
             flags.extend(("--seed",str(args.seed)))
         if not replay:

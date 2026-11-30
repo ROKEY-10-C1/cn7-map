@@ -18,7 +18,6 @@
         @./factory/fasten_robots.usdc@,
         @./factory/floor.usdc@,
         @./factory/mount_robots.usdc@,
-        @./factory/safety.usdc@,
         @./factory/vehicle_buffers.usdc@,
         @./orders/CN7_001.usdc@,
         @./orders/CN7_002.usdc@,
